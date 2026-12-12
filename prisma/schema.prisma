@@ -1,0 +1,237 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  TEAM_LEADER
+  EMPLOYEE
+}
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  DEACTIVATED
+}
+
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum MaterialType {
+  PDF
+  DOCX
+  PPTX
+  TEXT
+  IMAGE
+  VIDEO
+  LINK
+}
+
+enum QuestionType {
+  MCQ
+  TRUE_FALSE
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+model Department {
+  id      String           @id @default(uuid())
+  name    String           @unique
+  users   User[]
+  modules TrainingModule[]
+}
+
+model JobRole {
+  id      String       @id @default(uuid())
+  name    String       @unique
+  users   User[]
+  modules ModuleRole[]
+}
+
+model User {
+  id           String        @id @default(uuid())
+  fullName     String
+  email        String        @unique
+  employeeId   String        @unique
+  passwordHash String
+  role         UserRole      @default(EMPLOYEE)
+  status       AccountStatus @default(PENDING)
+  jobRoleId    String?
+  jobRole      JobRole?      @relation(fields: [jobRoleId], references: [id])
+  departmentId String?
+  department   Department?   @relation(fields: [departmentId], references: [id])
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  refreshTokens    RefreshToken[]
+  assignments      Assignment[]
+  materialProgress MaterialProgress[]
+  attempts         QuizAttempt[]
+  auditLogs        AuditLog[]
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+}
+
+model TrainingProgram {
+  id          String           @id @default(uuid())
+  title       String
+  description String?
+  status      ContentStatus    @default(DRAFT)
+  createdAt   DateTime         @default(now())
+  modules     TrainingModule[]
+}
+
+model TrainingModule {
+  id               String          @id @default(uuid())
+  programId        String
+  program          TrainingProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  title            String
+  description      String?
+  sequence         Int             @default(1)
+  mandatory        Boolean         @default(true)
+  estimatedMinutes Int?
+  quizRequired     Boolean         @default(true)
+  status           ContentStatus   @default(DRAFT)
+  allRoles         Boolean         @default(false)
+  departmentId     String?
+  department       Department?     @relation(fields: [departmentId], references: [id])
+  createdAt        DateTime        @default(now())
+
+  roles       ModuleRole[]
+  materials   Material[]
+  assignments Assignment[]
+  quiz        Quiz?
+}
+
+model ModuleRole {
+  moduleId  String
+  jobRoleId String
+  module    TrainingModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  jobRole   JobRole        @relation(fields: [jobRoleId], references: [id], onDelete: Cascade)
+
+  @@id([moduleId, jobRoleId])
+}
+
+model Material {
+  id            String         @id @default(uuid())
+  moduleId      String
+  module        TrainingModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title         String
+  type          MaterialType
+  content       String?        @db.Text
+  fileName      String?
+  filePath      String?
+  videoUrl      String?
+  extractedText String?        @db.Text
+  sequence      Int            @default(1)
+  mandatory     Boolean        @default(true)
+  version       Int            @default(1)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  progress  MaterialProgress[]
+  questions Question[]
+}
+
+// Assignments are separate from role definitions so history survives role changes.
+model Assignment {
+  id         String         @id @default(uuid())
+  userId     String
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  moduleId   String
+  module     TrainingModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  dueDate    DateTime?
+  source     String         @default("ROLE")
+  assignedAt DateTime       @default(now())
+
+  @@unique([userId, moduleId])
+}
+
+model MaterialProgress {
+  id              String   @id @default(uuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  materialId      String
+  material        Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  materialVersion Int
+  completedAt     DateTime @default(now())
+
+  @@unique([userId, materialId])
+}
+
+model Quiz {
+  id                 String         @id @default(uuid())
+  moduleId           String         @unique
+  module             TrainingModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  status             ContentStatus  @default(DRAFT)
+  passMark           Int            @default(70)
+  timeLimitMin       Int?
+  maxAttempts        Int            @default(3)
+  randomizeQuestions Boolean        @default(true)
+  randomizeAnswers   Boolean        @default(true)
+  showAnswers        Boolean        @default(true)
+  createdAt          DateTime       @default(now())
+
+  questions Question[]
+  attempts  QuizAttempt[]
+}
+
+model Question {
+  id            String       @id @default(uuid())
+  quizId        String
+  quiz          Quiz         @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  type          QuestionType
+  text          String       @db.Text
+  options       Json
+  correctAnswer String
+  explanation   String?      @db.Text
+  difficulty    Difficulty   @default(MEDIUM)
+  materialId    String?
+  material      Material?    @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  position      Int          @default(0)
+}
+
+model QuizAttempt {
+  id          String    @id @default(uuid())
+  quizId      String
+  quiz        Quiz      @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  number      Int
+  startedAt   DateTime  @default(now())
+  submittedAt DateTime?
+  score       Int?
+  passed      Boolean?
+  snapshot    Json // questions as served (with correct answers) - server side only
+  answers     Json?
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  meta      Json?
+  createdAt DateTime @default(now())
+}
